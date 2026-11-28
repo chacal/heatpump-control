@@ -101,3 +101,16 @@ def test_heat_costs_more_per_kwh_at_a_hotter_flow():
     p = simulate(s, 21.0, 24.0, [True] * 4, house, curve, (18.0, 23.0), lim)
     heat = house.heat_kw(curve.flow_c(23, -10), 24.0)
     assert 0.9 < p.cost_eur / (heat * lim.eur_per_kwh(100.0) / house.cop_at(curve.flow_c(23, -10))) < 1.1
+
+
+def test_a_dear_evening_does_not_make_the_next_day_worth_storing():
+    # 2026-11-28 15:00 round: a dear evening, then a flat next day whose cheapest stretch is
+    # the night. Credited at the whole horizon's mean, the evening made every hour of the next
+    # day look worth storing: the plan skipped the night and heated from 07 to the end.
+    lim = Limits(extra_c_kwh=6.28)
+    s = hourly([80.0] * 2 + [140.0] * 6 + [90.0] * 2 + [50.0] * 6 + [55.0] * 18, t_out=-1.0, start=T0 - timedelta(hours=9))
+    p = plan(s, 20.84, 22.6, True, limits=lim)
+    night = p.heating[40:64]  # 01-07 local
+    last6 = p.heating[-24:]
+    assert sum(night) > sum(last6)
+    assert p.t_room[-1] < 21.0

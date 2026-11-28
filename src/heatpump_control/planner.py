@@ -14,7 +14,10 @@ house that starts outside the band still gets a plan), and below the target a we
 tie-breaker: with flat prices the house stays near the target instead of drifting to the band's
 bottom, while a real price spread still moves the heat); a setpoint write costs a small penalty
 (EEPROM wear; the caller raises it until the writes fit the daily cap). Heat left in the house
-at the end is credited at the horizon's mean price, so the plan neither drains nor overfills it.
+at the end is credited at the mean price of the horizon's last 24 h, so the plan neither drains
+nor overfills it. Not the whole horizon's: a dear evening at its start would then make every
+cheaper hour after it look worth storing, and the plan would fill the house towards the band's
+top, as late as possible (2026-11-28).
 """
 
 from dataclasses import dataclass
@@ -109,10 +112,13 @@ class _Sim:
         return eur, pen, tr, ts
 
 
+TERMINAL_SLOTS = round(24 / SLOT_H)
+
+
 def mean_eur_per_kwh_heat(slots: list[Slot], house: House, curve: Curve, heat_c: float, limits: Limits) -> float:
     """What heat left in the house is worth: what it would cost to make, on average over the
-    horizon, with the setpoint at its heat value."""
-    costs = [limits.eur_per_kwh(s.price) / house.cop_at(curve.flow_c(heat_c, s.t_out)) for s in slots]
+    horizon's last 24 h, with the setpoint at its heat value."""
+    costs = [limits.eur_per_kwh(s.price) / house.cop_at(curve.flow_c(heat_c, s.t_out)) for s in slots[-TERMINAL_SLOTS:]]
     return sum(costs) / max(len(costs), 1)
 
 
@@ -175,7 +181,7 @@ def plan(
         held = h if mark is None else int(mark)
         return (limits.start_penalty_eur if a and not h else 0.0) + (limits.write_penalty_eur if a != held else 0.0)
 
-    # Heat left in the house at the end, valued at the horizon's mean price.
+    # Heat left in the house at the end, valued at the mean price of the horizon's last 24 h.
     mean = mean_eur_per_kwh_heat(slots, house, curve, setpoints[1], limits)
     lo = limits.band_c[0]
     terminal = [[(house.room_kwh_per_k * (lo - r) + house.slab_kwh_per_k * (lo - s)) * mean for s in slabs] for r in rooms]

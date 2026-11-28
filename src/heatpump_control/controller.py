@@ -3,7 +3,8 @@
 The baseline is the pump's own time program as the model sees it: the active setpoint keeps its
 program value (Normal asks for heat, Reduced is idle, which the curve may still turn into heat). The savings estimate is the
 baseline's cost minus the plan's plus `heat_left_eur`: the difference in heat left in the house
-at the end, valued at the horizon's mean price (a plan that ends warmer has bought heat ahead).
+at the end, valued like the planner does: at the mean price of the horizon's last 24 h (a plan
+that ends warmer has bought heat ahead).
 """
 
 from dataclasses import dataclass, replace
