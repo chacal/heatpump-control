@@ -38,6 +38,7 @@ docstring lists its arguments.
 | `setpoint_pairs.py` | Which idle/heat setpoint pair the planner should switch between; a flow-dependent COP |
 | `shadow.py` | Loaders for the shadow period (round log, 15-min bedrooms, 5-min pump series) |
 | `cold_bias.py` | Why the model ran warm in the cold spell 2026-12-09..15: forecast, curve heat or house |
+| `closed_loop.py` | Before M3: planner (with the mild comfort tier) vs the program and dumb schedules, both periods |
 | `refit_cold.py` | The curve's heat as a ramp and a line, UA and gains, on 2026-11-16..12-26; held out by day |
 
 Findings are summarised in `docs/spec.md`; the figures there come from these scripts.
