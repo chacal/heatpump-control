@@ -1,6 +1,9 @@
 """Inputs from public APIs and Prometheus, over plain HTTP (stdlib only).
 
-- Spot prices: Energy-Charts (Fraunhofer ISE), €/MWh without VAT, 15-minute since 2025-10.
+- Spot prices: Nord Pool's data portal (the exchange itself; undocumented, no key, open for the
+  last ~2 months), €/MWh without VAT, 15-minute. If it fails, porssisahko.net (FI only); if both
+  fail, the last good fetch while it still covers the time ahead. Energy-Charts, the source until
+  2026-12, was down for days (503) and took every round with it.
 - Forecast: the Finnish Meteorological Institute's open data. Temperature from FMI's edited
   forecast (the forecasters' own, shown on ilmatieteenlaitos.fi); global radiation from its
   MEPS model run (2.5 km, ~2 days), since the edited forecast doesn't publish radiation.
@@ -9,13 +12,16 @@
 """
 
 import json
+import logging
 import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
 from bisect import bisect_right
 from datetime import UTC, date, datetime, timedelta
 
-ENERGY_CHARTS = "https://api.energy-charts.info/price"
+NORD_POOL = "https://dataportal-api.nordpoolgroup.com/api/DayAheadPrices"
+PORSSISAHKO = "https://api.porssisahko.net/v2/latest-prices.json"
+PORSSISAHKO_VAT = 1.255  # porssisahko.net's prices include Finland's VAT (25.5 % since 2024-09)
 FMI_WFS = "https://opendata.fmi.fi/wfs"
 FMI_EDITED = "fmi::forecast::edited::weather::scandinavia::point::simple"
 FMI_MEPS = "fmi::forecast::meps::surface::point::simple"
@@ -24,6 +30,8 @@ TIMEOUT_S = 30
 
 Series = list[tuple[datetime, float]]
 
+log = logging.getLogger("heatpump_control")
+
 
 def _get(url: str, params: dict) -> bytes:
     req = urllib.request.Request(f"{url}?{urllib.parse.urlencode(params)}", headers={"User-Agent": "heatpump-control"})
@@ -31,19 +39,67 @@ def _get(url: str, params: dict) -> bytes:
         return r.read()
 
 
-def parse_energy_charts(body: bytes) -> Series:
-    d = json.loads(body)
+def _utc(text: str) -> datetime:
+    return datetime.fromisoformat(text.replace("Z", "+00:00")).astimezone(UTC)
+
+
+def parse_nord_pool(body: bytes, zone: str = "FI") -> Series:
+    """An empty body (HTTP 204) is a day not published yet: tomorrow's come ~14:00 Helsinki."""
+    if not body.strip():
+        return []
+    return [(_utc(e["deliveryStart"]), float(e["entryPerArea"][zone])) for e in json.loads(body)["multiAreaEntries"]]
+
+
+def parse_porssisahko(body: bytes) -> Series:
+    """c/kWh incl. VAT to €/MWh without. A negative price is taken as VAT-free (unverified: no
+    negative FI slot to compare against Nord Pool yet)."""
     return [
-        (datetime.fromtimestamp(t, UTC), float(p))
-        for t, p in zip(d["unix_seconds"], d["price"], strict=True)
-        if p is not None
+        (_utc(p["startDate"]), float(p["price"]) * 10 / (PORSSISAHKO_VAT if p["price"] > 0 else 1))
+        for p in json.loads(body)["prices"]
     ]
 
 
-def spot_prices(first: date, last: date, zone: str = "FI") -> Series:
-    """Spot prices (€/MWh, no VAT) for the days `first`..`last`, sorted by start."""
-    body = _get(ENERGY_CHARTS, {"bzn": zone, "start": first.isoformat(), "end": (last + timedelta(days=1)).isoformat()})
-    return sorted(parse_energy_charts(body))
+def _nord_pool(first: date, last: date, zone: str) -> Series:
+    """One request per delivery day (CET), so a Helsinki day's first hour comes with the day before."""
+    out: Series = []
+    for i in range((last - first).days + 1):
+        day = first + timedelta(days=i)
+        out += parse_nord_pool(_get(NORD_POOL, {"date": day.isoformat(), "market": "DayAhead", "deliveryArea": zone, "currency": "EUR"}), zone)
+    return out
+
+
+def _porssisahko(first: date, last: date, zone: str) -> Series:
+    """Its last ~48 h and tomorrow once published, whatever the days asked for."""
+    if zone != "FI":
+        raise ValueError(f"porssisahko.net has no zone {zone}")
+    return parse_porssisahko(_get(PORSSISAHKO, {}))
+
+
+_last_good: Series = []
+
+
+def spot_prices(first: date, last: date, zone: str = "FI", now: datetime | None = None) -> Series:
+    """Spot prices (€/MWh, no VAT) for the days `first`..`last`, sorted by start. A source counts
+    only if its prices reach past `now`; raises OSError when no source and no kept fetch does."""
+    global _last_good
+    now = now or datetime.now(UTC)
+    errors = []
+    for name, fetch in (("Nord Pool", _nord_pool), ("porssisahko.net", _porssisahko)):
+        try:
+            prices = sorted(fetch(first, last, zone))
+        except (OSError, ValueError, KeyError, TypeError) as e:  # URLError and timeouts are OSErrors
+            errors.append(f"{name}: {e}")
+            continue
+        if prices and prices[-1][0] > now:
+            if errors:
+                log.warning("spot prices from %s (%s)", name, "; ".join(errors))
+            _last_good = prices
+            return prices
+        errors.append(f"{name}: no prices past now")
+    if _last_good and _last_good[-1][0] > now:
+        log.warning("spot prices from the last good fetch, until %s (%s)", _last_good[-1][0].isoformat(), "; ".join(errors))
+        return _last_good
+    raise OSError("no spot prices: " + "; ".join(errors))
 
 
 def parse_fmi(body: bytes) -> dict[str, Series]:

@@ -3,7 +3,10 @@ from datetime import UTC, datetime, timedelta
 
 from heatpump_control.controller import build_slots
 from heatpump_control.rooms import Rooms
-from heatpump_control.sources import interpolate, step_value, parse_energy_charts, parse_fmi
+import pytest
+
+from heatpump_control import sources
+from heatpump_control.sources import interpolate, step_value, parse_fmi, parse_nord_pool, parse_porssisahko
 
 NOW = datetime(2026, 11, 15, 8, 0, tzinfo=UTC)
 
@@ -31,9 +34,71 @@ def test_no_fresh_readings():
     assert Rooms().median(NOW) is None
 
 
-def test_parse_energy_charts_skips_missing():
-    body = json.dumps({"unix_seconds": [1794700800, 1794701700], "price": [12.5, None]}).encode()
-    assert parse_energy_charts(body) == [(datetime.fromtimestamp(1794700800, UTC), 12.5)]
+NP_DAY = json.dumps({"multiAreaEntries": [
+    {"deliveryStart": "2026-11-15T07:45:00Z", "entryPerArea": {"FI": 17.68}},
+    {"deliveryStart": "2026-11-15T08:00:00Z", "entryPerArea": {"FI": -1.5}},
+    {"deliveryStart": "2026-11-15T08:15:00Z", "entryPerArea": {"FI": 20.0}},
+]}).encode()
+PS = json.dumps({"prices": [
+    {"price": 2.219, "startDate": "2026-11-15T08:15:00.000Z"},
+    {"price": -0.3, "startDate": "2026-11-15T08:00:00.000Z"},
+]}).encode()
+
+
+def test_parse_nord_pool():
+    assert parse_nord_pool(NP_DAY)[1] == (datetime(2026, 11, 15, 8, 0, tzinfo=UTC), -1.5)
+    assert parse_nord_pool(b"") == []  # 204: not published yet
+
+
+def test_parse_porssisahko_takes_off_vat_from_positive_prices():
+    (t1, p1), (t2, p2) = parse_porssisahko(PS)
+    assert t1 == datetime(2026, 11, 15, 8, 15, tzinfo=UTC) and p1 == pytest.approx(17.68, abs=0.01)
+    assert t2 == datetime(2026, 11, 15, 8, 0, tzinfo=UTC) and p2 == pytest.approx(-3.0)
+
+
+def fake_get(responses):
+    """`_get` answering each URL from `responses`: bytes, or an exception to raise."""
+    def get(url, params):
+        r = responses[url]
+        if isinstance(r, Exception):
+            raise r
+        return r(params) if callable(r) else r
+    return get
+
+
+@pytest.fixture(autouse=True)
+def no_kept_prices(monkeypatch):
+    monkeypatch.setattr(sources, "_last_good", [])
+
+
+DAY = NOW.date()
+
+
+def test_spot_prices_from_nord_pool_skips_unpublished_days(monkeypatch):
+    np = lambda params: NP_DAY if params["date"] == DAY.isoformat() else b""
+    monkeypatch.setattr(sources, "_get", fake_get({sources.NORD_POOL: np}))
+    assert [p for _, p in sources.spot_prices(DAY, DAY + timedelta(days=1), now=NOW)] == [17.68, -1.5, 20.0]
+
+
+def test_spot_prices_fall_back_to_porssisahko(monkeypatch):
+    monkeypatch.setattr(sources, "_get", fake_get({sources.NORD_POOL: OSError("HTTP Error 503"), sources.PORSSISAHKO: PS}))
+    prices = sources.spot_prices(DAY, DAY, now=NOW)
+    assert [t for t, _ in prices] == sorted(t for t, _ in prices) and len(prices) == 2
+
+
+def test_spot_prices_from_the_kept_fetch_while_it_reaches_past_now(monkeypatch):
+    monkeypatch.setattr(sources, "_get", fake_get({sources.NORD_POOL: NP_DAY}))
+    kept = sources.spot_prices(DAY, DAY, now=NOW)
+    monkeypatch.setattr(sources, "_get", fake_get({sources.NORD_POOL: TimeoutError("timed out"), sources.PORSSISAHKO: b"<html>"}))
+    assert sources.spot_prices(DAY, DAY, now=NOW) == kept
+    with pytest.raises(OSError, match="Nord Pool: timed out; porssisahko.net"):
+        sources.spot_prices(DAY, DAY, now=NOW + timedelta(hours=1))
+
+
+def test_spot_prices_that_end_before_now_dont_count(monkeypatch):
+    monkeypatch.setattr(sources, "_get", fake_get({sources.NORD_POOL: NP_DAY, sources.PORSSISAHKO: PS}))
+    with pytest.raises(OSError, match="no prices past now"):
+        sources.spot_prices(DAY, DAY, now=NOW + timedelta(hours=2))
 
 
 FMI = b"""<?xml version="1.0" encoding="UTF-8"?>

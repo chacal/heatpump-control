@@ -72,7 +72,7 @@ def plan_round(
 
 
 def prices_until(prices: Series) -> datetime | None:
-    """End of the last price; when Energy-Charts has tomorrow's prices shows as the first round
+    """End of the last price; when tomorrow's prices are out shows as the first round
     where it jumps."""
     return prices[-1][0] + (prices[-1][0] - prices[-2][0]) if len(prices) > 1 else None
 
