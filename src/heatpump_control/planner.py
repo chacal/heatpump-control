@@ -10,7 +10,9 @@ An hour costs its electricity at the full per-kWh price (spot with VAT plus `ext
 margin, transfer and tax) over the COP at that action's flow temperature, so a hotter flow costs
 more per kWh of heat; a start costs a penalty (long runs are healthy for
 the compressor); the room outside the comfort band costs a steep penalty (a soft bound, so a
-house that starts outside the band still gets a plan), and below the target a weak one (a
+house that starts outside the band still gets a plan), except the first `dip_k` below the band
+(20 -> 19.5 °C), which costs a milder one: per degree-hour, so a short shallow dip before a short
+cold or dear spell can pay off and a long one can't (Jouni, 2026-12-26); below the target a weak one (a
 tie-breaker: with flat prices the house stays near the target instead of drifting to the band's
 bottom, while a real price spread still moves the heat); a setpoint write costs a small penalty
 (EEPROM wear; the caller raises it until the writes fit the daily cap). Heat left in the house
@@ -42,6 +44,11 @@ class Limits:
     start_penalty_eur: float = 0.05
     write_penalty_eur: float = 0.02
     comfort_penalty_eur_per_k_h: float = 1.0
+    # The first dip_k below the band costs dip_penalty_eur_per_k_h instead; below that the steep
+    # penalty again. 0.4 from analysis/closed_loop.py (2026-12-26): the mildest price that keeps
+    # the hours below 20 under the program's in both periods; a dip buys only ~3 c per hour.
+    dip_k: float = 0.5
+    dip_penalty_eur_per_k_h: float = 0.4
     target_c: float = 21.0
     target_penalty_eur_per_k_h: float = 0.01
     vat: float = 0.255
@@ -90,9 +97,11 @@ class _Sim:
 
     def comfort(self, t: float) -> float:
         lim = self.limits
-        out = max(lim.band_c[0] - t, 0.0, t - lim.band_c[1])
+        under = max(lim.band_c[0] - t, 0.0)
+        dip = min(under, lim.dip_k)
+        steep = under - dip + max(t - lim.band_c[1], 0.0)
         below = max(lim.target_c - t, 0.0)
-        return (out * lim.comfort_penalty_eur_per_k_h + below * lim.target_penalty_eur_per_k_h) * SLOT_H
+        return (steep * lim.comfort_penalty_eur_per_k_h + dip * lim.dip_penalty_eur_per_k_h + below * lim.target_penalty_eur_per_k_h) * SLOT_H
 
     def run(self, idx: range, a: int, tr: float, ts: float, trace: list | None = None) -> tuple[float, float, float, float]:
         """(electricity €, penalties €, room, slab) after the slots `idx` with action `a`."""

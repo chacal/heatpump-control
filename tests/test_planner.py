@@ -2,7 +2,7 @@ from datetime import UTC, datetime, timedelta
 
 from heatpump_control.controller import decide
 from heatpump_control.model import Curve, House, observe_slab
-from heatpump_control.planner import Limits, Slot, hour_blocks, plan, simulate
+from heatpump_control.planner import Limits, Slot, _Sim, hour_blocks, plan, simulate
 from heatpump_control.program import Program, setpoint_writes
 
 T0 = datetime(2026, 1, 14, 22, 0, tzinfo=UTC)  # midnight in Helsinki
@@ -75,6 +75,31 @@ def test_heats_in_the_cheap_hours():
 def test_stays_in_band_when_prices_are_flat():
     p = plan(hourly([100.0] * 24), 20.8, 24.0, False)
     assert all(19.95 <= t <= 22.05 for t in p.t_room)
+
+
+def test_the_first_half_degree_below_the_band_costs_the_mild_tier():
+    lim = Limits(band_c=(20.0, 22.0), comfort_penalty_eur_per_k_h=1.0, dip_k=0.5, dip_penalty_eur_per_k_h=0.2, target_penalty_eur_per_k_h=0.0)
+    sim = _Sim(slots([1.0]), House(), Curve(), (18.0, 23.0), lim)
+    assert sim.comfort(20.5) == 0.0
+    assert abs(sim.comfort(19.8) - 0.2 * 0.2 * 0.25) < 1e-12  # degree-hours: K x €/K-h x 0.25 h
+    assert abs(sim.comfort(19.3) - (0.5 * 0.2 + 0.2 * 1.0) * 0.25) < 1e-12
+    assert abs(sim.comfort(22.3) - 0.3 * 1.0 * 0.25) < 1e-12
+
+
+def test_mild_tier_skips_a_short_dear_spell_but_not_below_its_floor():
+    # -8 °C, the bedrooms at 20.2, a 4-h price spike: the steep penalty heats through it, the
+    # mild tier lets the bedrooms dip and stays above 19.5.
+    prices = hourly([30.0] + [400.0] * 4 + [30.0] * 19, t_out=-8.0)
+    steep = plan(prices, 20.2, 22.0, True, limits=Limits(dip_penalty_eur_per_k_h=1.0))
+    mild = plan(prices, 20.2, 22.0, True, limits=Limits(dip_penalty_eur_per_k_h=0.15))
+    assert sum(steep.heating[4:20]) > 0 and sum(mild.heating[4:20]) == 0
+    assert min(mild.t_room) < min(steep.t_room) and min(mild.t_room) >= 19.5
+    assert mild.cost_eur < steep.cost_eur
+
+
+def test_mild_tier_does_not_dip_without_a_price_reason():
+    p = plan(hourly([100.0] * 24, t_out=-8.0), 20.3, 23.0, True, limits=Limits(dip_penalty_eur_per_k_h=0.15))
+    assert min(p.t_room) >= 19.95
 
 
 def test_recovers_from_below_band():
