@@ -11,8 +11,7 @@ margin, transfer and tax) over the COP at that action's flow temperature, so a h
 more per kWh of heat; a start costs a penalty (long runs are healthy for
 the compressor); the room outside the comfort band costs a steep penalty (a soft bound, so a
 house that starts outside the band still gets a plan), except the first `dip_k` below the band
-(20 -> 19.5 °C), which costs a milder one: per degree-hour, so a short shallow dip before a short
-cold or dear spell can pay off and a long one can't (Jouni, 2026-12-26); below the target a weak one (a
+(20 -> 19.5 °C), which can cost a milder one (off by default: the floor stays at 20); below the target a weak one (a
 tie-breaker: with flat prices the house stays near the target instead of drifting to the band's
 bottom, while a real price spread still moves the heat); a setpoint write costs a small penalty
 (EEPROM wear; the caller raises it until the writes fit the daily cap). Heat left in the house
@@ -44,11 +43,12 @@ class Limits:
     start_penalty_eur: float = 0.05
     write_penalty_eur: float = 0.02
     comfort_penalty_eur_per_k_h: float = 1.0
-    # The first dip_k below the band costs dip_penalty_eur_per_k_h instead; below that the steep
-    # penalty again. 0.4 from analysis/closed_loop.py (2026-12-26): the mildest price that keeps
-    # the hours below 20 under the program's in both periods; a dip buys only ~3 c per hour.
+    # The first dip_k below the band may cost dip_penalty_eur_per_k_h instead; below that the steep
+    # penalty again. Off (= steep) by default: in analysis/closed_loop.py (2026-12-26) a dip buys
+    # only ~3 c per hour below 20, and the mildest useful price (0.4) saved €0.38 a winter for
+    # 4x the hours below 20 (15.8 vs 3.8 h), so Jouni kept 20 °C as the floor.
     dip_k: float = 0.5
-    dip_penalty_eur_per_k_h: float = 0.4
+    dip_penalty_eur_per_k_h: float = 1.0
     target_c: float = 21.0
     target_penalty_eur_per_k_h: float = 0.01
     vat: float = 0.255
