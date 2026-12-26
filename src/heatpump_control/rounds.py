@@ -6,7 +6,7 @@ from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta
 
 from heatpump_control.controller import MAX_HORIZON, SLOT, Round, build_slots, decide
-from heatpump_control.model import HEAT_KW_PER_SPEED_PCT, RETURN_MINUS_SLAB_K, Curve, observe_slab
+from heatpump_control.model import HEAT_PER_READING, RETURN_MINUS_SLAB_K, Curve, observe_slab
 from heatpump_control.planner import Limits
 from heatpump_control.program import HELSINKI
 from heatpump_control.settings import Settings
@@ -24,15 +24,15 @@ class Inputs:
     radiation: Series
     pump: dict
     ret_start: float | None
-    speeds: Series
+    heat_w: Series  # the pump's heating output, W, every 5 min over the last 48 h
 
 
 def fetch_inputs(now: datetime, prometheus: str, latlon: str) -> Inputs:
     local = now.astimezone(HELSINKI).date()
     prices = spot_prices(local - timedelta(days=1), local + timedelta(days=1))
     forecast = fmi_forecast(latlon, now + MAX_HORIZON)
-    ret_start, speeds = heat_history(prometheus, now)
-    return Inputs(prices, forecast.get("Temperature", []), forecast.get("RadiationGlobal", []), pump_state(prometheus), ret_start, speeds)
+    ret_start, heat_w = heat_history(prometheus, now)
+    return Inputs(prices, forecast.get("Temperature", []), forecast.get("RadiationGlobal", []), pump_state(prometheus), ret_start, heat_w)
 
 
 @dataclass(frozen=True)
@@ -56,12 +56,12 @@ def plan_round(
 ) -> Result:
     if t_room is None:
         raise RoundError("no fresh bedroom readings")
-    if inputs.ret_start is None or len(inputs.speeds) < 400:
+    if inputs.ret_start is None or len(inputs.heat_w) < 400:
         raise RoundError("no pump history for the slab estimate")
     pump = inputs.pump
     if any(pump.get(k) is None for k in ("normal_c", "reduced_c", "curve_level", "curve_slope")):
         raise RoundError("no pump settings in Prometheus")
-    t_slab = observe_slab(inputs.ret_start - RETURN_MINUS_SLAB_K, [v * HEAT_KW_PER_SPEED_PCT for _, v in inputs.speeds], t_room, 5 / 60)
+    t_slab = observe_slab(inputs.ret_start - RETURN_MINUS_SLAB_K, [v / 1000 * HEAT_PER_READING for _, v in inputs.heat_w], t_room, 5 / 60)
     slots = build_slots(now, inputs.prices, inputs.temps, inputs.radiation)
     if not slots:
         raise RoundError("no prices or forecast for the next slot")

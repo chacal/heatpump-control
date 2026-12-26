@@ -28,6 +28,23 @@ def test_idle_setpoint_gives_no_heat_on_a_mild_day_with_a_warm_slab():
     assert house.heat_kw(curve.flow_c(23, 5), 24.0) > 1.0
 
 
+def test_reduced_on_a_cold_day_heats_little_normal_heats_hard():
+    # Shadow period 2026-11-16..12-26 at -4..-1 °C: Reduced 0.6 kW, Normal 5.4 kW (pump's reading).
+    house, curve = House(), Curve()
+    assert house.heat_kw(curve.flow_c(18, -3), 22.5) < 1.0
+    assert house.heat_kw(curve.flow_c(23, -3), 22.5) > 5.0
+
+
+def test_planner_heat_matches_the_model():
+    house, curve = House(), Curve()
+    s = slots([50.0] * 8, t_out=-3.0)
+    p = simulate(s, 20.5, 22.5, [False] * 4 + [True] * 4, house, curve)
+    tr, ts = 20.5, 22.5
+    for i, sp in enumerate([18.0] * 4 + [23.0] * 4):
+        tr, ts = house.step(tr, ts, -3.0, 0.0, house.heat_kw(curve.flow_c(sp, -3.0), ts), 0.25)
+        assert abs(p.t_room[i] - tr) < 1e-9 and abs(p.t_slab[i] - ts) < 1e-9
+
+
 def test_house_cools_without_heat_and_warms_with_it():
     house = House()
     assert house.step(21.0, 24.0, -10.0, 0.0, 0.0, 1.0)[1] < 24.0

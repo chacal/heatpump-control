@@ -170,13 +170,14 @@ def pump_state(url: str) -> dict:
     }
 
 
-# Compressor speed while heating the house: on, and the secondary flow below hot-water levels.
-HEATING_SPEED = "heatpump_CompressorSpeed * (heatpump_Compressor > bool 0) * (heatpump_SecondaryCircuitFlowTemp < bool 40)"
+# The pump's heat output while heating the house (W): on, and the secondary flow below hot-water
+# levels (the reading covers hot-water runs too).
+HEATING_POWER = "heatpump_HeatPowerHeating * (heatpump_Compressor > bool 0) * (heatpump_SecondaryCircuitFlowTemp < bool 40)"
 
 
 def heat_history(url: str, now: datetime, hours: int = 48) -> tuple[float | None, Series]:
     """The secondary return temperature `hours` ago (a slab reading when the compressor rests)
-    and the compressor's heating speed (%) every 5 minutes since."""
+    and the pump's heating output (W) every 5 minutes since."""
     start = now - timedelta(hours=hours)
     ret = prometheus_range(url, "heatpump_SecondaryCircuitReturnTemp", start, start + timedelta(minutes=30), 300)
-    return (ret[0][1] if ret else None), prometheus_range(url, HEATING_SPEED, start, now, 300)
+    return (ret[0][1] if ret else None), prometheus_range(url, HEATING_POWER, start, now, 300)

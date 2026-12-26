@@ -17,13 +17,26 @@ measured heat, the house nodes have ~no bias 16 h ahead (-0.05 K, RMSE 0.28); a 
 six overfits (slab 61 kWh/K, no better on a held-out week), household electricity as a gain adds
 0.03 K and would need its own forecast, so neither is used. The curve under-predicted heat by
 ~8 % this autumn: the offset went 1.50 -> 1.70 kW (16-h room bias -0.10 -> -0.05 K).
+
+Refit 2026-12-26 on the shadow period 11-16..12-26 (analysis/cold_bias.py, refit_cold.py): in the
+cold the model ran warm (12-h bias +0.25 K below -1 °C). The heat line gave 1.2-2.2 kW while the
+Reduced setpoint was active on a cold day (curve flow 0-1 K over the slab), where the pump
+delivered 0.1-0.8 kW, and too little in Normal. The heat is now a ramp from ~0 K over the slab
+that joins a steeper line (heat_ramp_*), UA and gains refit with it (0.150 -> 0.166 kW/K, 0.83 ->
+1.18 kW), and the slab is observed from the pump's own heat reading, which falls per % speed in
+the cold (95 -> 89 W/%). Held out by day: 12-h bias below -1 °C +0.25 -> +0.07 K, MAE 0.41 ->
+0.33; mild days -0.07 -> -0.02 K.
 """
 
 from dataclasses import dataclass
 
 # Heat from the compressor speed while heating (on, secondary flow < 40 °C): kWh per %-hour,
 # scaled so the 52-week sum matches the pump's heating-heat register (10,692 kWh, 2026-11-09).
+# The model's heat is in these units.
 HEAT_KW_PER_SPEED_PCT = 0.0892
+# The pump's own heat reading (HeatPowerHeating) in the model's units: it read 96.5 W per % speed
+# on 2026-11-16..20, and less in the cold, so the slab is observed from it rather than the speed.
+HEAT_PER_READING = 0.0892 / 0.0965
 # While the compressor rests the secondary circuit keeps circulating, and its return temperature
 # reads the slab (+0.46 K, sd 0.5 K, Oct-Nov 2026).
 RETURN_MINUS_SLAB_K = 0.46
@@ -44,23 +57,29 @@ class House:
     slab_kwh_per_k: float = 12.2
     room_kwh_per_k: float = 7.9
     slab_room_kw_per_k: float = 1.13
-    ua_kw_per_k: float = 0.150
-    free_gain_kw: float = 0.83
+    ua_kw_per_k: float = 0.166  # 0.150 until 2026-12-26
+    free_gain_kw: float = 1.18  # 0.83 until 2026-12-26
     sun_aperture_m2: float = 8.5
     cop: float = 5.2  # mean COP (analyses; the planner uses cop_at)
     # COP at a flow temperature: power reads 2026-11-16..18, heating only, flow < 40 °C
     # (-2.2 %/K; analysis/setpoint_pairs.py).
     cop_at_28: float = 5.65
     cop_per_k: float = 0.124
-    heat_kw_per_k: float = 0.428
-    heat_offset_kw: float = 1.70  # 1.50 fitted 11-15; raised to the measured heat 10-25..11-17
-    heat_max_kw: float = 5.41
+    # Heat = clip(min(line, ramp)): a line in (flow - slab) above ~3 K, and below that a ramp from
+    # `heat_ramp_from_k` (the pump runs only now and then). Fitted 2026-12-26 on 11-16..12-26.
+    heat_kw_per_k: float = 0.555
+    heat_offset_kw: float = 1.61
+    heat_max_kw: float = 8.0
+    heat_ramp_kw_per_k: float = 0.92
+    heat_ramp_from_k: float = -0.17
 
     def cop_at(self, flow_c: float) -> float:
         return max(1.5, self.cop_at_28 - self.cop_per_k * (flow_c - 28.3))
 
     def heat_kw(self, flow_c: float, t_slab: float) -> float:
-        return min(self.heat_max_kw, max(0.0, self.heat_kw_per_k * (flow_c - t_slab) + self.heat_offset_kw))
+        x = flow_c - t_slab
+        heat = min(self.heat_kw_per_k * x + self.heat_offset_kw, self.heat_ramp_kw_per_k * (x - self.heat_ramp_from_k))
+        return min(self.heat_max_kw, max(0.0, heat))
 
     def step(
         self, t_room: float, t_slab: float, t_out: float, radiation: float, heat_kw: float, hours: float

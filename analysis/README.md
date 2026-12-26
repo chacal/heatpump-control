@@ -36,5 +36,8 @@ docstring lists its arguments.
 | `refit_house.py` | Refit on Oct 15-Nov 17 2026, household electricity (I100) as a gain; held-out week |
 | `check_heat_offset.py` | The planner's closed loop (heat from the curve) 16 h ahead: heat and room bias |
 | `setpoint_pairs.py` | Which idle/heat setpoint pair the planner should switch between; a flow-dependent COP |
+| `shadow.py` | Loaders for the shadow period (round log, 15-min bedrooms, 5-min pump series) |
+| `cold_bias.py` | Why the model ran warm in the cold spell 2026-12-09..15: forecast, curve heat or house |
+| `refit_cold.py` | The curve's heat as a ramp and a line, UA and gains, on 2026-11-16..12-26; held out by day |
 
 Findings are summarised in `docs/spec.md`; the figures there come from these scripts.

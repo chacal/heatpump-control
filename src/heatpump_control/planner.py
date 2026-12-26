@@ -98,10 +98,12 @@ class _Sim:
         """(electricity €, penalties €, room, slab) after the slots `idx` with action `a`."""
         h = self.h
         k_sr, ua, cs, cr = h.slab_room_kw_per_k, h.ua_kw_per_k, h.slab_kwh_per_k, h.room_kwh_per_k
+        k_line, off, k_ramp, x_ramp = h.heat_kw_per_k, h.heat_offset_kw, h.heat_ramp_kw_per_k, h.heat_ramp_from_k  # House.heat_kw, inlined
         eur = pen = 0.0
         flow, price = self.flow[a], self.eur_per_kwh_heat[a]
         for i in idx:
-            heat = min(h.heat_max_kw, max(0.0, h.heat_kw_per_k * (flow[i] - ts) + h.heat_offset_kw))
+            x = flow[i] - ts
+            heat = min(h.heat_max_kw, max(0.0, min(k_line * x + off, k_ramp * (x - x_ramp))))
             eur += heat * SLOT_H * price[i]
             q = k_sr * (ts - tr)
             ts += (heat - q) * SLOT_H / cs

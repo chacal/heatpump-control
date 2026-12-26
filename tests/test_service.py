@@ -24,7 +24,7 @@ def inputs(**kw):
         radiation=[(t, 0.0) for t in hours],
         pump=PUMP,
         ret_start=24.0,
-        speeds=[(NOW - timedelta(minutes=5 * i), 30.0 if i % 3 else 0.0) for i in range(576, 0, -1)],
+        heat_w=[(NOW - timedelta(minutes=5 * i), 2900.0 if i % 3 else 0.0) for i in range(576, 0, -1)],
     )
     return Inputs(**(d | kw))
 
